@@ -137,6 +137,28 @@ class TestWritable extends Writable {
 }
 
 {
+  // Do not settle write() until the underlying stream has consumed a mutable
+  // chunk. The caller may safely reuse the chunk once the promise settles.
+  let consumed;
+  const writable = new Writable({
+    write(chunk, encoding, callback) {
+      setImmediate(() => {
+        consumed = Buffer.from(chunk);
+        callback();
+      });
+    },
+  });
+  const writer = newWritableStreamFromStreamWritable(writable).getWriter();
+  const chunk = new Uint8Array([1, 2, 3]);
+
+  writer.write(chunk).then(common.mustCall(() => {
+    chunk.fill(4);
+    assert.deepStrictEqual(consumed, Buffer.from([1, 2, 3]));
+    writer.close().then(common.mustCall());
+  }));
+}
+
+{
   const duplex = new PassThrough();
   duplex.setEncoding('utf8');
   const writableStream = newWritableStreamFromStreamWritable(duplex);
@@ -210,7 +232,8 @@ class TestWritable extends Writable {
 
   // Force synchronous 'drain' emission during write()
   // to simulate a stream that doesn't have Node.js's built-in kSync protection.
-  writable.write = function(chunk) {
+  writable.write = function(chunk, callback) {
+    callback();
     this.emit('drain');
     return false;
   };
